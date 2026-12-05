@@ -15,7 +15,7 @@
 
 - **本插件会操作你本机的进程**：它可以启动 `strataDir` 下的 `run-*.bat`，也可以 `taskkill` 掉占用 `127.0.0.1:8080` 的进程。请确认你清楚这一点再点按钮。
 - 仓库维护者**不承诺**及时修复问题、提供技术支持或合并 PR；Issue 与 PR 可能长期无人处理。
-- 提 Issue 前建议先让 Agent 读一遍 `lib/index.js`（约 960 行，纯 JS，无构建步骤），多数问题能自行定位。
+- 提 Issue 前建议先让 Agent 读一遍 `lib/index.js`（约 980 行，纯 JS，无构建步骤），多数问题能自行定位。
 - 报告问题时请附上：DSH 版本、插件版本、`curl "$env:DSH_WEB_URL/strata-monitor/api/summary"` 的返回、浏览器控制台报错。
 
 ---
@@ -161,7 +161,7 @@ dsh plugin --profile <你的 profile> add github:<用户名>/<仓库>
 | `strataBase` | `http://127.0.0.1:8080` | Strata 服务地址。改端口就改这里（宿主会自己从 URL 推出端口号，用于 `netstat` 定位进程） |
 | `defaultScript` | `run-qwen4-35b-a3b-ud-q4_k_xl.bat` | 面板默认选中的启动脚本。该脚本不在清单里时自动回落到清单第一个；**填 `''`（空字符串）** 则直接用清单里第一个 |
 | `dshProvider` | `strata` | 「声明 ↔ 运行 对照」读哪个 provider 的声明值（`providers.<它>.models[0]`） |
-| `dshProfilePatch` | `''`（自动） | DSH profile 的 `cordis.patch.yml` 路径。**留空即自动定位**：先取环境变量 `DSH_PROFILE_DIR`，再退回 `DSH_HOME/profiles/<DSH_PROFILE>`。两级都拿不到就显示「—」，不猜 |
+| `dshProfilePatch` | `''`（自动） | DSH profile 的 `cordis.patch.yml` 路径。**留空即自动定位**，按三级顺序：① 宿主发布的 `profileContext` 服务的 `dir`（DSH Desktop 这类宿主自己拥有 profile 位置，不靠进程环境变量发布）；② 环境变量 `DSH_PROFILE_DIR`；③ `DSH_HOME/profiles/<DSH_PROFILE>`。三级都拿不到就显示「—」，不猜 |
 
 五个字段都可以省略，省略即用默认值。字段用 schemastery 声明，所以 **DSH 的设置页也能直接编辑**（属于这条插件行自己的配置）。
 
@@ -248,16 +248,18 @@ strata-monitor/
 │   └── client.js           客户端（手写 bundle）：注册右侧栏标签并渲染面板
 └── test/
     ├── test-plugin-models.mjs      目录布局识别（不依赖 DSH 宿主）
-    └── test-declared-compare.mjs   声明值解析与四条对照轴（用夹具，不连宿主）
+    ├── test-declared-compare.mjs   声明值解析与四条对照轴（用夹具，不连宿主）
+    └── test-profile-locate.mjs     profile 三级定位链（用夹具，不连宿主）
 ```
 
 ### 跑测试
 
-两个测试都不需要 DSH 在跑、也不需要 Strata 在线（第 11 组会读一次本机 profile，没有 `DSH_PROFILE_DIR` 时自动跳过）：
+三个测试都不需要 DSH 在跑、也不需要 Strata 在线（test-declared-compare 的第 11 组会读一次本机 profile，没有 `DSH_PROFILE_DIR` 时自动跳过）：
 
 ```powershell
 node test/test-plugin-models.mjs
 node test/test-declared-compare.mjs
+node test/test-profile-locate.mjs
 ```
 
 改 `lib/` 之后两个都跑一遍再重启 DSH。测试只写自己的夹具目录，不删任何东西。
@@ -362,6 +364,14 @@ Remove-Item -Recurse -Force (Join-Path $profile 'node_modules\strata-monitor')
 ---
 
 ## 10. 更新历史
+
+### 0.2.4 — 修「定位不到 profile」（2026-12-05）
+
+0.2.3 的对照卡在 DSH Desktop 里永远显示「定位不到 profile 的 cordis.patch.yml」——功能等于没有。
+
+- **根因**：0.2.3 只认环境变量 `DSH_PROFILE_DIR` / `DSH_HOME`+`DSH_PROFILE`，但这些变量只注入到 agent 子进程，**宿主进程里没有**。DSH Desktop 这类宿主自己拥有 profile 的位置，不靠进程环境变量发布（dshmarket 的注释原话）。
+- **修法**：定位链插入第二级——宿主发布的 `profileContext` 服务的 `dir`（`ctx.get('profileContext')`，每次现查不冻结，因为有的宿主晚于插件挂载才发布；形状不对一律当没有，不拿 name 拼路径）。三级顺序变为：config 显式路径 → `profileContext.dir` → 环境变量。
+- **测试**：新增 `test/test-profile-locate.mjs`（13 断言：服务在场 / 晚发布 / 形状不对不猜 / config 优先 / 环境变量兜底 / 三级皆空报错 / 老 ctx 无 get 不炸）。
 
 ### 0.2.3 — 声明 ↔ 运行 对照（2026-12-05）
 

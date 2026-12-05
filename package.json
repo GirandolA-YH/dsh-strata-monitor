@@ -1,6 +1,6 @@
 {
   "name": "strata-monitor",
-  "version": "0.2.3",
+  "version": "0.2.4",
   "type": "module",
   "description": "DSH 右侧栏的 Strata 性能监控面板：实时指标 + 启动/加载/卸载/停止 Strata。依赖 dsh-better-sidebar。",
   "license": "MIT",
