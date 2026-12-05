@@ -372,6 +372,7 @@ Remove-Item -Recurse -Force (Join-Path $profile 'node_modules\strata-monitor')
 - **根因**：0.2.3 只认环境变量 `DSH_PROFILE_DIR` / `DSH_HOME`+`DSH_PROFILE`，但这些变量只注入到 agent 子进程，**宿主进程里没有**。DSH Desktop 这类宿主自己拥有 profile 的位置，不靠进程环境变量发布（dshmarket 的注释原话）。
 - **修法**：定位链插入第二级——宿主发布的 `profileContext` 服务的 `dir`（`ctx.get('profileContext')`，每次现查不冻结，因为有的宿主晚于插件挂载才发布；形状不对一律当没有，不拿 name 拼路径）。三级顺序变为：config 显式路径 → `profileContext.dir` → 环境变量。
 - **测试**：新增 `test/test-profile-locate.mjs`（13 断言：服务在场 / 晚发布 / 形状不对不猜 / config 优先 / 环境变量兜底 / 三级皆空报错 / 老 ctx 无 get 不炸）。
+- **对照卡挪到面板最底部**（主人要求）：原先紧跟「模型状态」卡，现改为所有区块（状态 → 指标 → 上下文/主机 → 最近请求）之后才 push，只动渲染顺序，不动数据。
 
 ### 0.2.3 — 声明 ↔ 运行 对照（2026-12-05）
 
