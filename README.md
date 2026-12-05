@@ -15,7 +15,7 @@
 
 - **本插件会操作你本机的进程**：它可以启动 `strataDir` 下的 `run-*.bat`，也可以 `taskkill` 掉占用 `127.0.0.1:8080` 的进程。请确认你清楚这一点再点按钮。
 - 仓库维护者**不承诺**及时修复问题、提供技术支持或合并 PR；Issue 与 PR 可能长期无人处理。
-- 提 Issue 前建议先让 Agent 读一遍 `lib/index.js`（约 500 行，纯 JS，无构建步骤），多数问题能自行定位。
+- 提 Issue 前建议先让 Agent 读一遍 `lib/index.js`（约 960 行，纯 JS，无构建步骤），多数问题能自行定位。
 - 报告问题时请附上：DSH 版本、插件版本、`curl "$env:DSH_WEB_URL/strata-monitor/api/summary"` 的返回、浏览器控制台报错。
 
 ---
@@ -31,6 +31,7 @@
 - [7. 卸载与回滚](#7-卸载与回滚)
 - [8. 已知边界](#8-已知边界)
 - [9. 授权](#9-授权)
+- [10. 更新历史](#10-更新历史)
 
 ---
 
@@ -149,18 +150,26 @@ dsh plugin --profile <你的 profile> add github:<用户名>/<仓库>
       config:
         strataDir: 'E:\AI\Strata'            # Strata 装在哪
         strataBase: 'http://127.0.0.1:8080'  # 服务地址
-        defaultScript: 'run-iq3_xxs.bat'     # 面板默认启动哪个
+        defaultScript: 'run-qwen4-35b-a3b-ud-q4_k_xl.bat'   # 面板默认启动哪个
+        dshProvider: 'strata'                # 对照表读哪个 provider 的声明值
+        dshProfilePatch: 'E:\DSHHome\profiles\desktop\cordis.patch.yml'   # 一般留空自动定位
 ```
 
 | 字段 | 默认值 | 说明 |
 | --- | --- | --- |
-| `strataDir` | `D:\Strata` | Strata 安装目录。面板在这里找 `run-*.bat` / `strata-*.json`，起停进程时也用它 |
+| `strataDir` | `D:\Strata` | Strata **安装目录**（不是它里面放脚本的那一层）。面板会自己认出该用哪一层：配置目录里直接有 `run-*.bat`/`strata-*.json` 就用它（旧布局），否则自动改用它下面的 `terminal\`（Strata 0.2.16 起的布局）。识别结果每 5 秒刷新一次，所以 DSH 运行期间更新 Strata 不用重启面板 |
 | `strataBase` | `http://127.0.0.1:8080` | Strata 服务地址。改端口就改这里（宿主会自己从 URL 推出端口号，用于 `netstat` 定位进程） |
-| `defaultScript` | `run-swift-iq2_xs.bat` | 面板默认选中的启动脚本。**填 `''`（空字符串）** 则用清单里第一个 |
+| `defaultScript` | `run-qwen4-35b-a3b-ud-q4_k_xl.bat` | 面板默认选中的启动脚本。该脚本不在清单里时自动回落到清单第一个；**填 `''`（空字符串）** 则直接用清单里第一个 |
+| `dshProvider` | `strata` | 「声明 ↔ 运行 对照」读哪个 provider 的声明值（`providers.<它>.models[0]`） |
+| `dshProfilePatch` | `''`（自动） | DSH profile 的 `cordis.patch.yml` 路径。**留空即自动定位**：先取环境变量 `DSH_PROFILE_DIR`，再退回 `DSH_HOME/profiles/<DSH_PROFILE>`。两级都拿不到就显示「—」，不猜 |
 
-三个字段都可以省略，省略即用默认值。字段用 schemastery 声明，所以 **DSH 的设置页也能直接编辑**（属于这条插件行自己的配置）。
+五个字段都可以省略，省略即用默认值。字段用 schemastery 声明，所以 **DSH 的设置页也能直接编辑**（属于这条插件行自己的配置）。
 
-> **最需要改的场景**：Strata 装在别的盘或别的目录。不改 `strataDir` 的话，面板扫不到 `run-*.bat` → 下拉菜单为空、宿主启动进程失败（宿主路由本身仍然正常）。
+> **最需要改的场景**：Strata 装在别的盘或别的目录。只要 `strataDir` 指到安装目录（里面有 `terminal\` 的那一层），新旧布局都能认出来；指错了驱动器的根目录才会出现"下拉菜单为空、宿主启动进程失败"（宿主路由本身仍然正常）。
+>
+> **0.2.16 布局变更**：Strata 0.2.16 把源码、`.venv`、`strata-*.json`、`run-*.bat` 和引擎都搬进了 `<安装目录>\terminal\`。本插件 0.2.1 起自动识别这一层，旧版本的 `DEFAULT_DIR` 写死逻辑已废弃。
+>
+> **声明值只读，面板绝不写配置**：0.2.3 起新增的对照表只**读** `cordis.patch.yml`（按 mtime+size 缓存，文件没动就复用），发现不一致只在面板报红，改不改由你在 DSH 设置里决定。解析是定点扫行的，不用通用 YAML 库——这个文件里有 `!!js` 标签，通用解析器会炸。
 
 ---
 
@@ -183,7 +192,7 @@ dsh plugin --profile <你的 profile> add github:<用户名>/<仓库>
 
 ### 4.3 选择要启动的模型
 
-Strata 装了多个模型时，「Strata 未运行」卡片会多一个**下拉菜单**，列出 `strataDir` 下全部 `run-*.bat`，并从每个脚本引用的 `strata-*.json` 里读出模型名和上下文，显示成 `Swift 1.5 IQ2_XS · 256K` 这样的标签。
+Strata 装了多个模型时，「Strata 未运行」卡片会多一个**下拉菜单**，列出 `strataDir` 下全部 `run-*.bat`，并从每个脚本引用的 `strata-*.json` 里读出模型名和上下文，显示成 `Qwen4-35B-A3B (UD-Q4_K_XL) · 128K` 这样的标签。
 
 - 默认选中 `defaultScript`（见第 3 节），它在清单里排第一
 - 你的选择记在浏览器 `localStorage` 的 `strata-monitor.script`，下次打开还是它
@@ -234,10 +243,24 @@ strata-monitor/
 ├── THIRD-PARTY-NOTICES.md  内嵌字体的授权说明
 ├── licenses/
 │   └── OFL-Outfit.txt      Outfit 字体的 SIL OFL 1.1 全文
-└── lib/
-    ├── index.js            宿主端（Node/ESM）：路由代理 + 起停进程 + 配置
-    └── client.js           客户端（手写 bundle）：注册右侧栏标签并渲染面板
+├── lib/
+│   ├── index.js            宿主端（Node/ESM）：路由代理 + 起停进程 + 配置 + 声明值对照
+│   └── client.js           客户端（手写 bundle）：注册右侧栏标签并渲染面板
+└── test/
+    ├── test-plugin-models.mjs      目录布局识别（不依赖 DSH 宿主）
+    └── test-declared-compare.mjs   声明值解析与四条对照轴（用夹具，不连宿主）
 ```
+
+### 跑测试
+
+两个测试都不需要 DSH 在跑、也不需要 Strata 在线（第 11 组会读一次本机 profile，没有 `DSH_PROFILE_DIR` 时自动跳过）：
+
+```powershell
+node test/test-plugin-models.mjs
+node test/test-declared-compare.mjs
+```
+
+改 `lib/` 之后两个都跑一遍再重启 DSH。测试只写自己的夹具目录，不删任何东西。
 
 客户端 bundle 是**手写的，不需要构建工具链**：
 
@@ -255,8 +278,8 @@ window.__ModuleLoader__.load({ id: 'strata-monitor', factory: (require) => { ...
 
 | 方法 | 路径 | 作用 |
 | --- | --- | --- |
-| GET | `/strata-monitor/api/summary` | 聚合 `/health` + `/metrics`（精简后约 2.7 KB），含 `reachable / dir / base / loaded / model / maxContext / metrics / launcher` |
-| GET | `/strata-monitor/api/models` | 扫描 `strataDir` 下的 `run-*.bat`，从各自引用的 `strata-*.json` 读出模型名与上下文，返回 `{ models: [{script, model, context, label}], default, dir, base }`；默认脚本排最前 |
+| GET | `/strata-monitor/api/summary` | 聚合 `/health` + `/metrics`（精简后约 2.7 KB），含 `reachable / dir / base / loaded / model / maxContext / metrics / launcher`；0.2.3 起另带 `declared`（DSH 声明值）与 `compare`（对照结论数组）。Strata 连不上时这两个字段照样返回——声明值来自本机文件，跟服务在不在线无关 |
+| GET | `/strata-monitor/api/models` | 扫描实际目录（`strataDir`，或它下面的 `terminal\`，自动识别）里的 `run-*.bat`，从各自引用的 `strata-*.json` 读出模型名、上下文与 `--vision`，返回 `{ models: [{script, model, context, vision, label}], default, dir, base }`；`dir` 是实际生效的那一层，默认脚本排最前 |
 | GET | `/strata-monitor/api/pids` | 调试用：启动器 PID + 当前监听端口的 PID |
 | POST | `/strata-monitor/api/start` | body 可带 `{"script":"run-xxx.bat"}`（只接受清单里真实存在的脚本）。连不上 → `cmd.exe /c <script>`；连得上但 `loaded:false` → 发出 `POST /load` 后**立即**返回 `{"state":"loading"}` |
 | POST | `/strata-monitor/api/load` | 同 `/start` 的加载分支（发出请求即返回，不等 Strata 回包） |
@@ -264,6 +287,21 @@ window.__ModuleLoader__.load({ id: 'strata-monitor', factory: (require) => { ...
 | POST | `/strata-monitor/api/stop` | 先 `POST /unload`，再 `taskkill /PID <pid> /T /F` 杀进程树；以端口是否释放为准收尾，返回 `portFree / stillListening` |
 
 **「停止」是怎么找到进程的**：优先用面板自己记录的启动器 PID；同时用 `netstat -ano -p tcp` 找出正在 `LISTENING <端口>` 的 PID 一并杀掉 —— 所以**你手动双击 bat 启动的 Strata，面板也停得掉**。
+
+### 6.1 对照表读的是什么（0.2.3）
+
+`compare` 是一个数组，每项 `{ axis, declared, running, target, level, note }`，`level` 取 `ok / warn / bad / unknown`。四条轴：
+
+| 轴 | DSH 声明（`cordis.patch.yml`） | 运行中（`/health`） | 目标脚本（`strata-*.json`） | 不一致意味着什么 |
+| --- | --- | --- | --- | --- |
+| 模型 id | `models[0].id` | — | — | profile 里若有按 `provider/model` 写死的策略或默认模型还指着旧 id，会静默失效 |
+| 上下文 | `models[0].contextWindow` | `max_context` | `--max-context` | **声明 > 运行** = 危险：DSH 按声明值算压缩触发点，会话长到服务端上限就被硬拒，每轮先吃一次失败再强制压缩。**声明 < 运行** = 只是保守，少用一段窗口，不影响正确性 |
+| 模型 | — | `model` | `model_name` | 跑着的不是默认脚本那个模型，声明值要跟着换 |
+| 读图 | `models[0].input` 是否含 `image` | `images` | 是否有 `--vision` | 声明能收图而服务端没开 = 图片请求硬失败；服务端能读而声明没写 = 图片被降级成占位符 |
+
+压缩触发点的算法照抄 `compaction-basic` 的源码：`floor(min(ctx × 0.8, ctx − reserved − headroom))`，其中 `reserved` 取声明里的 `maxTokens`、`headroom` 取同一份 `cordis.patch.yml` 里 `modelPolicies` 的 `headroomTokens`。**读不到 headroom 就不给具体数字**，不拿常量冒充真相。
+
+`level` 的取向是刻意不对称的：只有「声明比运行大」和「声明能读图而服务端不能」判 `bad`；反方向一律 `warn` 并在文案里写清代价，不静默、也不自动改。
 
 ---
 
@@ -320,3 +358,33 @@ Remove-Item -Recurse -Force (Join-Path $profile 'node_modules\strata-monitor')
 `licenses/OFL-Outfit.txt`（OFL 全文）与 [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md) 是**必需文件，不要删**。
 
 如果你把内嵌字体换成系统字体（删掉 `FONT_B64`），就可以一并删掉这两个文件，届时整个包是纯 MIT。
+
+---
+
+## 10. 更新历史
+
+### 0.2.3 — 声明 ↔ 运行 对照（2026-12-05）
+
+面板新增一张**只读**对照卡片，把「DSH 声明的」和「实际在跑的」并排列出来，不一致就报红。
+
+- **四条轴**：模型 id / 上下文 / 模型 / 读图。
+- **声明值来源**：插件 config `dshProfilePatch` → 环境变量 `DSH_PROFILE_DIR` → 退回 `DSH_HOME/profiles/<DSH_PROFILE>`。三级都拿不到就显示 `—` 并说明原因，**不猜、不引入默认常量冒充真相**。
+- **压缩阈值算得出具体数字**：按 `floor(min(ctx × 0.8, ctx − reserved − headroom))`，`reserved` 取声明的 `maxTokens`、`headroom` 取同一份 `cordis.patch.yml` 里 `modelPolicies` 的 `headroomTokens`。**读不到 headroom 就只给方向、不给数字。**
+- **只读**：发现不一致只在面板报，改不改由你在 DSH 设置里决定。本版本**不写任何配置文件**。
+- **不用通用 YAML 库**：DSH 的 `cordis.patch.yml` 里有 `!!js` 标签，通用解析器会抛；改成定点扫行，按 `mtime + size` 缓存。
+- **判级刻意不对称**：只有「声明比运行大」和「声明能读图而服务端不能」判红；反方向一律黄，并在文案里写清代价（前者会先吃一次被拒的长请求再强制压缩，后者只是少用一段窗口）。
+- 新增 `test/`（41 条断言，不需要 DSH 或 Strata 在跑）；`/api/models` 每条模型多返回 `vision`。
+
+> **为什么要有这张表**：DSH 判断何时压缩，用的是 `cordis.patch.yml` 里**声明**的 `contextWindow`；真正能收多少 token，是 Strata 那边**运行时**的上限。两者不一致时，声明偏大会让会话一路长到服务端上限才被拒——不是静默截断，是每轮多一次作废的长请求加一次强制压缩。换模型、改 `--max-context`、加减 `--vision` 都会让这两边脱节，而脱节本身没有任何提示。
+
+### 0.2.2 — 对齐 Qwen4 基线（2026-12-05）
+
+默认脚本与模型标签改为 `run-qwen4-35b-a3b-ud-q4_k_xl.bat` / `Qwen4-35B-A3B (UD-Q4_K_XL)`。
+
+### 0.2.1 — 布局感知（2026-12-05）
+
+Strata 0.2.16 起把 `run-*.bat`、`strata-*.json`、`.venv` 都搬进了 `<安装目录>\terminal\`。本版本起自动识别这一层，写死的 `DEFAULT_DIR` 废弃；识别结果缓存 5 秒，DSH 运行期间更新 Strata 不用重启面板。新增 `test/test-plugin-models.mjs`。
+
+### 0.2.0 — 首个版本
+
+DSH 右侧栏的 Strata 监控面板：实时性能指标 + 启动 / 加载 / 卸载 / 停止。
